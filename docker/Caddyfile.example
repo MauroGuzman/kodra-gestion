@@ -1,0 +1,11 @@
+# Proxy con TLS automático para los dos dominios (RF-WEB-01).
+# APP_HOST y PUBLIC_SITE_HOST en .env deben coincidir con estos nombres.
+gestion.kodra.com {
+	encode zstd gzip
+	reverse_proxy app:3000
+}
+
+kodra.com, www.kodra.com {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

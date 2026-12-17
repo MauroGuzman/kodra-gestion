@@ -1,0 +1,77 @@
+# Kodra · despliegue completo
+#   cp .env.example .env   (completar APP_ENCRYPTION_KEY y POSTGRES_PASSWORD)
+#   docker compose up -d --build
+# Panel:  http://localhost:3000        Sitio público: http://kodra.localhost:3000
+# Correo de prueba (Mailpit): http://localhost:8025
+name: kodra
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kodra
+      POSTGRES_USER: kodra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kodra}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kodra -d kodra"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    image: kodra-gestion:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://kodra:${POSTGRES_PASSWORD:-kodra}@db:5432/kodra?schema=public
+      RUN_MIGRATIONS: "true"
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/salud').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  worker:
+    image: kodra-gestion:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://kodra:${POSTGRES_PASSWORD:-kodra}@db:5432/kodra?schema=public
+      RUN_MIGRATIONS: "false"
+    command: ["node", "dist/worker.js"]
+    depends_on:
+      app:
+        condition: service_healthy
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-kodra}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+      - ./docker/backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "8025:8025"
+
+volumes:
+  pgdata:

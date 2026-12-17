@@ -1,0 +1,9 @@
+node_modules
+.next
+dist
+.env
+.git
+backups
+*.pdf
+*.jpeg
+.sync

@@ -1,0 +1,148 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --k-bg: #08090a;
+  --k-brand: #10b981;
+  --k-mint: #1ce09a;
+}
+
+@layer base {
+  html,
+  body {
+    @apply bg-k-bg text-k-text antialiased;
+    overflow-x: hidden;
+  }
+  body {
+    font-feature-settings: "cv11", "ss01";
+  }
+  ::selection {
+    background: rgba(28, 224, 154, 0.3);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #262b32 transparent;
+  }
+  :focus-visible {
+    @apply outline-none ring-2 ring-k-brand/70 ring-offset-2 ring-offset-k-bg;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="month"]::-webkit-calendar-picker-indicator,
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    filter: invert(0.8);
+  }
+}
+
+@layer components {
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+  .card {
+    @apply rounded-xl border border-k-border bg-k-card;
+  }
+  .card-pad {
+    @apply rounded-xl border border-k-border bg-k-card p-4 sm:p-5;
+  }
+  .label {
+    @apply mb-1 block text-xs font-medium text-k-muted;
+  }
+  .input {
+    @apply w-full rounded-lg border border-k-border bg-k-bg2 px-3 py-2 text-sm text-k-text placeholder:text-k-dim
+      focus:border-k-brand/60 focus:outline-none focus:ring-2 focus:ring-k-brand/25 disabled:opacity-50;
+  }
+  .input-sm {
+    @apply px-2.5 py-1.5 text-xs;
+  }
+  select.input {
+    @apply pr-8;
+  }
+  textarea.input {
+    @apply min-h-[84px];
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition
+      disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-k-brand text-k-bg hover:bg-k-mint;
+  }
+  .btn-secondary {
+    @apply btn border border-k-border bg-k-card2 text-k-text hover:border-k-dim;
+  }
+  .btn-ghost {
+    @apply btn text-k-muted hover:bg-k-card2 hover:text-k-text;
+  }
+  .btn-danger {
+    @apply btn border border-k-danger/40 bg-k-danger/10 text-red-300 hover:bg-k-danger/20;
+  }
+  .btn-sm {
+    @apply px-2.5 py-1.5 text-xs;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium;
+  }
+  .badge-ok {
+    @apply badge border-k-brand/30 bg-k-brand/10 text-k-mint;
+  }
+  .badge-warn {
+    @apply badge border-k-warn/30 bg-k-warn/10 text-amber-300;
+  }
+  .badge-danger {
+    @apply badge border-k-danger/30 bg-k-danger/10 text-red-300;
+  }
+  .badge-info {
+    @apply badge border-k-info/30 bg-k-info/10 text-sky-300;
+  }
+  .badge-mute {
+    @apply badge border-k-border bg-k-card2 text-k-muted;
+  }
+  .tabla {
+    @apply w-full text-left text-sm;
+  }
+  .tabla th {
+    @apply border-b border-k-border px-3 py-2 text-xs font-medium uppercase tracking-wide text-k-dim;
+  }
+  .tabla td {
+    @apply border-b border-k-border/60 px-3 py-2.5 align-middle;
+  }
+  .tabla tr:hover td {
+    @apply bg-k-card2/40;
+  }
+  .h1 {
+    @apply text-xl font-semibold tracking-tight text-k-text sm:text-2xl;
+  }
+  .h2 {
+    @apply text-base font-semibold text-k-text;
+  }
+  .muted {
+    @apply text-k-muted;
+  }
+  .link {
+    @apply text-k-mint hover:underline;
+  }
+  .tab {
+    @apply whitespace-nowrap rounded-lg px-3 py-1.5 text-sm text-k-muted hover:text-k-text;
+  }
+  .tab-active {
+    @apply tab bg-k-card2 text-k-text shadow-[inset_0_0_0_1px_#262B32];
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes flotar {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}

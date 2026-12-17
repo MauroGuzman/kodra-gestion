@@ -1,0 +1,1158 @@
+// =============================================================================
+//  Kodra · Sistema de Gestión Integral
+//  Esquema relacional (PostgreSQL 16). Fuente de verdad del modelo de datos.
+//  Convenciones:
+//   - Montos: Decimal(14,2). Cotizaciones: Decimal(14,4).
+//   - Fechas de negocio (vencimientos, acreditaciones, movimientos): @db.Date
+//     interpretadas en la zona horaria del estudio (America/Argentina/Tucuman).
+//   - Marcas de tiempo técnicas (auditoría, sesiones): timestamptz (UTC).
+//   - Toda acción crítica guarda autoría (creadoPor/registradoPor/...) y además
+//     se registra en AuditLog (RF-GEN-05) y, si aplica, en BitacoraProyecto (RF-PRO-07).
+// =============================================================================
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+//  Enumeraciones
+// -----------------------------------------------------------------------------
+
+enum Rol {
+  SOCIO
+  COLABORADOR
+  CLIENTE
+}
+
+enum Superficie {
+  PANEL
+  PORTAL
+}
+
+enum Moneda {
+  ARS
+  USD
+}
+
+enum EstadoCliente {
+  POTENCIAL
+  ACTIVO
+  INACTIVO
+}
+
+enum TipoProyecto {
+  SITIO_WEB
+  TIENDA
+  APP_MOVIL
+  SISTEMA_A_MEDIDA
+  LANDING
+  API_INTEGRACION
+  OTRO
+}
+
+enum EstadoProyecto {
+  PROPUESTA
+  EN_DESARROLLO
+  ENTREGADO
+  EN_MANTENIMIENTO
+  CERRADO
+}
+
+enum OrigenLogo {
+  MANUAL
+  FAVICON
+}
+
+enum TipoBitacora {
+  ESTADO
+  COBRO
+  PAGO
+  PRESUPUESTO
+  RENOVACION
+  CAIDA
+  RESTABLECIDO
+  COSTO
+  PLAN
+  CHECKLIST
+  SSO
+  NOTA
+  SISTEMA
+}
+
+enum TipoEnlace {
+  PRODUCCION
+  STAGING
+  REPOSITORIO
+  HOSTING
+  DISENO
+  DOCUMENTACION
+  ANALITICA
+  OTRO
+}
+
+enum TipoCobro {
+  DESARROLLO_INICIAL
+  MENSUALIDAD
+  FUNCIONALIDAD_EXTRA
+  COSTOS_SERVICIOS
+  RENOVACION
+  OTRO
+}
+
+enum EstadoCobro {
+  PENDIENTE
+  PARCIAL
+  PAGADO
+  ANULADO
+}
+
+enum MedioPago {
+  TRANSFERENCIA
+  EFECTIVO
+  BILLETERA_VIRTUAL
+  CRIPTO
+  OTRO
+}
+
+enum TipoCuenta {
+  CAJA_COMUN
+  SOCIO
+}
+
+enum TipoDocumento {
+  RECIBO_COBRO
+  COMPROBANTE_PAGO
+}
+
+enum FuenteCotizacion {
+  AUTOMATICA
+  MANUAL
+}
+
+enum EstadoCambio {
+  PEDIDO
+  PRESUPUESTADO
+  APROBADO
+  RECHAZADO
+  ENTREGADO
+}
+
+enum OrigenCambio {
+  PANEL
+  PORTAL
+}
+
+enum ModalidadCosto {
+  FIJO
+  VARIABLE
+}
+
+enum CategoriaCosto {
+  HOSTING
+  API_EXTERNA
+  MODELO_IA
+  MENSAJERIA
+  OTRO
+}
+
+enum TipoRenovacion {
+  DOMINIO
+  HOSTING
+  SSL
+  LICENCIA
+  OTRO
+}
+
+enum EstadoMonitor {
+  EN_LINEA
+  CAIDO
+  SIN_DATOS
+}
+
+enum FaseChecklist {
+  INICIO
+  ENTREGA
+}
+
+enum TipoMovimiento {
+  ENTRADA
+  SALIDA
+}
+
+enum EstadoMovimiento {
+  REALIZADO
+  FUTURO
+}
+
+enum TipoMovSocio {
+  RETIRO
+  TRANSFERENCIA
+}
+
+enum PermisoApiKey {
+  LECTURA
+  LECTURA_ESCRITURA
+}
+
+enum EstadoLead {
+  NUEVA
+  CONTACTADA
+  GANADA
+  ARCHIVADA
+}
+
+enum PropositoToken {
+  ACTIVACION
+  RESTABLECER
+}
+
+enum ActorTipo {
+  USUARIO
+  SISTEMA
+  API_FINANZAS
+  SSO
+  PUBLICO
+}
+
+// -----------------------------------------------------------------------------
+//  Usuarios, sesiones y seguridad (RF-SEG, RF-POR, RF-GEN-05)
+// -----------------------------------------------------------------------------
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  nombre          String
+  passwordHash    String?
+  rol             Rol
+  activo          Boolean   @default(true)
+  // Cliente (portal): empresa a la que pertenece y si es perfil administrador
+  clienteId       String?
+  esAdminCliente  Boolean   @default(false)
+  creadoPorSso    Boolean   @default(false)
+  // 2FA TOTP (secreto cifrado AES-256-GCM)
+  totpSecretEnc   String?
+  totpHabilitado  Boolean   @default(false)
+  // Protección fuerza bruta
+  intentosFallidos Int      @default(0)
+  bloqueadoHasta  DateTime?
+  ultimoAcceso    DateTime?
+  passwordCambiadaAt DateTime?
+  color           String    @default("#10B981")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  cliente         Cliente?  @relation("UsuariosCliente", fields: [clienteId], references: [id], onDelete: Restrict)
+  socio           Socio?
+  sesiones        Session[]
+  tokens          OneTimeToken[]
+  proyectosReferente Proyecto[] @relation("SocioReferente")
+  colaboraciones  ProyectoColaborador[]
+  tareas          Tarea[]   @relation("TareaResponsable")
+  leadsAsignados  Lead[]    @relation("LeadSocio")
+  auditoria       AuditLog[]
+
+  @@index([clienteId])
+  @@index([rol])
+}
+
+model Session {
+  id          String     @id @default(cuid())
+  tokenHash   String     @unique
+  userId      String
+  superficie  Superficie
+  // true mientras falta validar el segundo factor
+  pendiente2fa Boolean   @default(false)
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime   @default(now())
+  expiraAt    DateTime
+  ultimoUso   DateTime   @default(now())
+
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiraAt])
+}
+
+model LoginAttempt {
+  id        String   @id @default(cuid())
+  email     String
+  ip        String?
+  exito     Boolean
+  motivo    String?
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+}
+
+model OneTimeToken {
+  id         String         @id @default(cuid())
+  userId     String
+  proposito  PropositoToken
+  tokenHash  String         @unique
+  expiraAt   DateTime
+  usadoAt    DateTime?
+  createdAt  DateTime       @default(now())
+  creadoPorId String?
+
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Ventanas de rate limit genéricas (login, formulario web, APIs)
+model RateLimitBucket {
+  clave        String   @id
+  ventanaInicio DateTime
+  contador     Int      @default(0)
+
+  @@index([ventanaInicio])
+}
+
+model AuditLog {
+  id         String    @id @default(cuid())
+  actorTipo  ActorTipo
+  actorId    String?
+  actorNombre String?
+  apiKeyId   String?
+  accion     String
+  entidad    String
+  entidadId  String?
+  proyectoId String?
+  datos      Json?
+  ip         String?
+  createdAt  DateTime  @default(now())
+
+  actor      User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entidad, entidadId])
+  @@index([createdAt])
+  @@index([actorId])
+}
+
+// Configuración clave/valor (zona horaria, alertas, web institucional, etc.)
+model Configuracion {
+  clave       String   @id
+  valor       Json
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+}
+
+// Secuencias correlativas (recibos, comprobantes)
+model Secuencia {
+  nombre String @id
+  ultimo Int    @default(0)
+}
+
+// Activos binarios (logos, fotos). Se guardan en la base para quedar dentro
+// de las copias de seguridad (RF-SEG-05). Se sirven públicamente sólo si están
+// vinculados a contenido publicado.
+model Asset {
+  id        String   @id @default(cuid())
+  nombre    String
+  mime      String
+  tamano    Int
+  sha256    String
+  datos     Bytes
+  createdAt DateTime @default(now())
+  creadoPorId String?
+
+  clientes  Cliente[]  @relation("LogoCliente")
+  proyectos Proyecto[] @relation("LogoProyecto")
+  equipo    MiembroEquipo[]
+  enlaces   Enlace[]   @relation("FaviconEnlace")
+}
+
+// -----------------------------------------------------------------------------
+//  Sociedad: socios, cuentas, participación, retiros (RF-SOC, RF-FIN-02)
+// -----------------------------------------------------------------------------
+
+model Socio {
+  id          String  @id @default(cuid())
+  numero      Int     @unique // 1, 2, 3
+  nombre      String
+  userId      String? @unique
+  porcentaje  Decimal @db.Decimal(7, 4) // 33.3333
+  activo      Boolean @default(true)
+  color       String  @default("#10B981")
+
+  user        User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  cuentas     Cuenta[]
+  movimientosOrigen  MovimientoSocio[] @relation("MovSocioOrigen")
+  movimientosDestino MovimientoSocio[] @relation("MovSocioDestino")
+}
+
+// Dónde entra o desde dónde sale el dinero: Caja Común Kodra o bolsillo de un socio.
+model Cuenta {
+  id      String     @id @default(cuid())
+  nombre  String
+  tipo    TipoCuenta
+  socioId String?
+  activa  Boolean    @default(true)
+  detalle String?    // banco, alias, billetera (sin datos sensibles)
+
+  socio       Socio?   @relation(fields: [socioId], references: [id], onDelete: Restrict)
+  pagos       Pago[]
+  movimientos MovimientoFinanciero[]
+  movSocio    MovimientoSocio[]
+}
+
+// Retiros parciales y transferencias internas de compensación (RF-SOC-03)
+model MovimientoSocio {
+  id             String       @id @default(cuid())
+  tipo           TipoMovSocio
+  periodo        String       // AAAA-MM al que se imputa
+  fecha          DateTime     @db.Date
+  socioId        String       // quien retira / quien transfiere
+  socioDestinoId String?      // receptor de una transferencia
+  cuentaId       String?      // de dónde sale el retiro (Caja Común normalmente)
+  monto          Decimal      @db.Decimal(14, 2)
+  moneda         Moneda       @default(ARS)
+  cotizacion     Decimal?     @db.Decimal(14, 4)
+  montoLocal     Decimal      @db.Decimal(14, 2)
+  notas          String?
+  creadoPorId    String
+  createdAt      DateTime     @default(now())
+
+  socio        Socio   @relation("MovSocioOrigen", fields: [socioId], references: [id], onDelete: Restrict)
+  socioDestino Socio?  @relation("MovSocioDestino", fields: [socioDestinoId], references: [id], onDelete: Restrict)
+  cuenta       Cuenta? @relation(fields: [cuentaId], references: [id], onDelete: Restrict)
+
+  @@index([periodo])
+}
+
+// Cierre mensual de liquidación con foto de los cálculos
+model LiquidacionMensual {
+  periodo     String   @id // AAAA-MM
+  cerrada     Boolean  @default(false)
+  cerradaAt   DateTime?
+  cerradaPorId String?
+  snapshot    Json?
+  updatedAt   DateTime @updatedAt
+}
+
+// -----------------------------------------------------------------------------
+//  Clientes y proyectos (RF-CLI, RF-PRO)
+// -----------------------------------------------------------------------------
+
+model Cliente {
+  id               String        @id @default(cuid())
+  nombre           String
+  razonSocial      String?
+  email            String?
+  telefono         String?
+  whatsapp         String?
+  cuit             String?
+  condicionIva     String?
+  domicilioFiscal  String?
+  notasInternas    String?
+  estado           EstadoCliente @default(POTENCIAL)
+  logoId           String?
+  // Sitio público
+  publicable       Boolean       @default(false)
+  destacado        Boolean       @default(false)
+  descripcionPublica String?
+  creadoPorId      String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  logo       Asset?     @relation("LogoCliente", fields: [logoId], references: [id], onDelete: SetNull)
+  proyectos  Proyecto[]
+  usuarios   User[]     @relation("UsuariosCliente")
+  leads      Lead[]
+
+  @@index([estado])
+}
+
+model Proyecto {
+  id               String         @id @default(cuid())
+  clienteId        String
+  nombre           String
+  tipo             TipoProyecto
+  stack            String[]
+  fechaInicio      DateTime?      @db.Date
+  fechaEntrega     DateTime?      @db.Date
+  montoDesarrollo  Decimal?       @db.Decimal(14, 2)
+  moneda           Moneda         @default(ARS)
+  estado           EstadoProyecto @default(PROPUESTA)
+  ordenKanban      Int            @default(0)
+  socioReferenteId String?
+  color            String         @default("#10B981")
+  logoId           String?
+  logoOrigen       OrigenLogo?
+  notasInternas    String?
+  // Sitio público
+  publicable       Boolean        @default(false)
+  destacado        Boolean        @default(false)
+  descripcionPublica String?
+  urlPublica       String?
+  // SSO + API de clientes (clave secreta cifrada por proyecto)
+  secretoEnc       String?
+  secretoRotadoAt  DateTime?
+  secretoRotadoPorId String?
+  ssoHabilitado    Boolean        @default(false)
+  ssoAutoCrearUsuario Boolean     @default(true)
+  apiClientesHabilitada Boolean   @default(false)
+  apiClientesUltimoUso DateTime?
+  creadoPorId      String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  cliente        Cliente       @relation(fields: [clienteId], references: [id], onDelete: Restrict)
+  socioReferente User?         @relation("SocioReferente", fields: [socioReferenteId], references: [id], onDelete: SetNull)
+  logo           Asset?        @relation("LogoProyecto", fields: [logoId], references: [id], onDelete: SetNull)
+  colaboradores  ProyectoColaborador[]
+  bitacora       BitacoraProyecto[]
+  credenciales   Credencial[]
+  enlaces        Enlace[]
+  cobros         Cobro[]
+  suscripciones  Suscripcion[]
+  cambios        PedidoCambio[]
+  costos         CostoServicio[]
+  renovaciones   Renovacion[]
+  monitores      Monitor[]
+  checklists     Checklist[]
+  tareas         Tarea[]
+  movimientos    MovimientoFinanciero[]
+  ssoUsos        SsoTokenUso[]
+
+  @@index([clienteId])
+  @@index([estado, ordenKanban])
+}
+
+model ProyectoColaborador {
+  proyectoId String
+  userId     String
+  asignadoAt DateTime @default(now())
+
+  proyecto Proyecto @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([proyectoId, userId])
+}
+
+model BitacoraProyecto {
+  id          String       @id @default(cuid())
+  proyectoId  String
+  tipo        TipoBitacora
+  mensaje     String
+  datos       Json?
+  autorId     String?
+  autorNombre String       // foto del nombre (sobrevive a bajas de usuario)
+  createdAt   DateTime     @default(now())
+
+  proyecto Proyecto @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+
+  @@index([proyectoId, createdAt])
+}
+
+// Sólo referencia de ubicación; NUNCA contraseñas (RF-PRO-08, RF-SEG-04)
+model Credencial {
+  id          String   @id @default(cuid())
+  proyectoId  String
+  servicio    String
+  usuario     String?
+  referencia  String   // p.ej. "Bitwarden › Kodra › Cliente X › cPanel"
+  url         String?
+  notas       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  proyecto Proyecto @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+
+  @@index([proyectoId])
+}
+
+model Enlace {
+  id         String     @id @default(cuid())
+  proyectoId String
+  tipo       TipoEnlace
+  titulo     String
+  url        String
+  notas      String?
+  faviconId  String?
+  createdAt  DateTime   @default(now())
+
+  proyecto Proyecto @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+  favicon  Asset?   @relation("FaviconEnlace", fields: [faviconId], references: [id], onDelete: SetNull)
+
+  @@index([proyectoId])
+  @@index([tipo])
+}
+
+// -----------------------------------------------------------------------------
+//  Cobros, pagos, documentos y cotización (RF-COB)
+// -----------------------------------------------------------------------------
+
+model Cobro {
+  id              String      @id @default(cuid())
+  proyectoId      String
+  tipo            TipoCobro
+  descripcion     String
+  monto           Decimal     @db.Decimal(14, 2)
+  moneda          Moneda
+  fechaVencimiento DateTime   @db.Date
+  estado          EstadoCobro @default(PENDIENTE)
+  montoPagado     Decimal     @default(0) @db.Decimal(14, 2) // desnormalizado, en moneda del cobro
+  periodo         String?     // AAAA-MM (mensualidades / costos)
+  // Clave de deduplicación para cobros automáticos (p.ej. MENS:<suscripcion>:<AAAA-MM>)
+  claveUnica      String?     @unique
+  suscripcionId   String?
+  renovacionId    String?
+  anuladoAt       DateTime?
+  anuladoPorId    String?
+  motivoAnulacion String?
+  creadoPorId     String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  proyecto     Proyecto      @relation(fields: [proyectoId], references: [id], onDelete: Restrict)
+  suscripcion  Suscripcion?  @relation(fields: [suscripcionId], references: [id], onDelete: SetNull)
+  renovacion   Renovacion?   @relation(fields: [renovacionId], references: [id], onDelete: SetNull)
+  aplicaciones PagoItem[]
+  cambio       PedidoCambio?
+  consumos     ConsumoCosto[]
+  documentos   DocumentoCobro[]
+
+  @@index([proyectoId])
+  @@index([estado, fechaVencimiento])
+}
+
+// Un pago (cabecera) puede saldar uno o varios cobros (RF-COB-04)
+model Pago {
+  id             String    @id @default(cuid())
+  fecha          DateTime  @db.Date // fecha de acreditación
+  medio          MedioPago
+  cuentaId       String    // Caja Común o socio receptor (RF-COB-03, RF-FIN-02)
+  notas          String?
+  registradoPorId String
+  anulado        Boolean   @default(false)
+  anuladoAt      DateTime?
+  anuladoPorId   String?
+  createdAt      DateTime  @default(now())
+
+  cuenta     Cuenta     @relation(fields: [cuentaId], references: [id], onDelete: Restrict)
+  items      PagoItem[]
+  documentos Documento[]
+
+  @@index([fecha])
+}
+
+model PagoItem {
+  id         String  @id @default(cuid())
+  pagoId     String
+  cobroId    String
+  monto      Decimal @db.Decimal(14, 2) // en moneda del cobro
+  moneda     Moneda
+  cotizacion Decimal? @db.Decimal(14, 4) // ARS por USD del día (RF-COB-05)
+  montoLocal Decimal @db.Decimal(14, 2)
+
+  pago  Pago  @relation(fields: [pagoId], references: [id], onDelete: Cascade)
+  cobro Cobro @relation(fields: [cobroId], references: [id], onDelete: Restrict)
+
+  @@index([cobroId])
+  @@index([pagoId])
+}
+
+// Recibos de cobro y comprobantes de pago con numeración correlativa (RF-COB-07)
+model Documento {
+  id          String        @id @default(cuid())
+  tipo        TipoDocumento
+  numero      Int
+  pagoId      String?
+  emitidoAt   DateTime      @default(now())
+  emitidoPorId String?
+
+  pago   Pago?            @relation(fields: [pagoId], references: [id], onDelete: Restrict)
+  cobros DocumentoCobro[]
+
+  @@unique([tipo, numero])
+}
+
+model DocumentoCobro {
+  documentoId String
+  cobroId     String
+
+  documento Documento @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+  cobro     Cobro     @relation(fields: [cobroId], references: [id], onDelete: Restrict)
+
+  @@id([documentoId, cobroId])
+}
+
+model Cotizacion {
+  fecha      DateTime         @id @db.Date
+  compra     Decimal          @db.Decimal(14, 4)
+  venta      Decimal          @db.Decimal(14, 4)
+  casa       String           @default("oficial") // oficial | blue | bolsa ...
+  fuente     FuenteCotizacion
+  cargadaPorId String?
+  updatedAt  DateTime         @updatedAt
+}
+
+// -----------------------------------------------------------------------------
+//  Planes de mantenimiento (RF-PLA)
+// -----------------------------------------------------------------------------
+
+model Plan {
+  id        String   @id @default(cuid())
+  nombre    String
+  alcance   String
+  precio    Decimal  @db.Decimal(14, 2)
+  moneda    Moneda
+  activo    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  suscripciones Suscripcion[]
+}
+
+model Suscripcion {
+  id            String    @id @default(cuid())
+  proyectoId    String
+  planId        String
+  tarifa        Decimal   @db.Decimal(14, 2)
+  moneda        Moneda
+  diaCobro      Int       // 1..28
+  fechaInicio   DateTime  @db.Date
+  fechaFin      DateTime? @db.Date
+  activa        Boolean   @default(true)
+  ultimaRevision DateTime @db.Date // última actualización/revisión de tarifa
+  revisarCadaMeses Int?   // override del valor global
+  createdAt     DateTime  @default(now())
+
+  proyecto  Proyecto         @relation(fields: [proyectoId], references: [id], onDelete: Restrict)
+  plan      Plan             @relation(fields: [planId], references: [id], onDelete: Restrict)
+  historial HistorialTarifa[]
+  cobros    Cobro[]
+
+  @@index([proyectoId])
+}
+
+model HistorialTarifa {
+  id            String   @id @default(cuid())
+  suscripcionId String
+  tarifaAnterior Decimal @db.Decimal(14, 2)
+  tarifaNueva   Decimal  @db.Decimal(14, 2)
+  moneda        Moneda
+  vigenteDesde  DateTime @db.Date
+  motivo        String?
+  usuarioId     String?
+  createdAt     DateTime @default(now())
+
+  suscripcion Suscripcion @relation(fields: [suscripcionId], references: [id], onDelete: Cascade)
+}
+
+// -----------------------------------------------------------------------------
+//  Presupuestos de cambios (RF-CAM)
+// -----------------------------------------------------------------------------
+
+model PedidoCambio {
+  id               String       @id @default(cuid())
+  proyectoId       String
+  titulo           String
+  descripcion      String
+  origen           OrigenCambio
+  estado           EstadoCambio @default(PEDIDO)
+  solicitadoPorId  String?
+  monto            Decimal?     @db.Decimal(14, 2)
+  moneda           Moneda?
+  plazoDias        Int?
+  vencimientoCobroDias Int      @default(10)
+  presupuestadoAt  DateTime?
+  presupuestadoPorId String?
+  respondidoAt     DateTime?
+  respondidoPorId  String?
+  respuestaNota    String?
+  entregadoAt      DateTime?
+  cobroId          String?      @unique
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  proyecto Proyecto @relation(fields: [proyectoId], references: [id], onDelete: Restrict)
+  cobro    Cobro?   @relation(fields: [cobroId], references: [id], onDelete: SetNull)
+
+  @@index([proyectoId])
+  @@index([estado])
+}
+
+// -----------------------------------------------------------------------------
+//  Costos de servicios trasladables y renovaciones (RF-COS, RF-REN)
+// -----------------------------------------------------------------------------
+
+model CostoServicio {
+  id         String         @id @default(cuid())
+  proyectoId String
+  nombre     String
+  proveedor  String?
+  categoria  CategoriaCosto
+  modalidad  ModalidadCosto
+  montoFijo  Decimal?       @db.Decimal(14, 2)
+  moneda     Moneda
+  activo     Boolean        @default(true)
+  notas      String?
+  createdAt  DateTime       @default(now())
+
+  proyecto Proyecto       @relation(fields: [proyectoId], references: [id], onDelete: Restrict)
+  consumos ConsumoCosto[]
+
+  @@index([proyectoId])
+}
+
+model ConsumoCosto {
+  id          String   @id @default(cuid())
+  costoId     String
+  periodo     String   // AAAA-MM
+  monto       Decimal  @db.Decimal(14, 2)
+  moneda      Moneda
+  cobroId     String?
+  cargadoPorId String?
+  createdAt   DateTime @default(now())
+
+  costo CostoServicio @relation(fields: [costoId], references: [id], onDelete: Cascade)
+  cobro Cobro?        @relation(fields: [cobroId], references: [id], onDelete: SetNull)
+
+  @@unique([costoId, periodo])
+}
+
+model Renovacion {
+  id                  String         @id @default(cuid())
+  proyectoId          String
+  tipo                TipoRenovacion
+  descripcion         String
+  proveedor           String?
+  vencimiento         DateTime       @db.Date
+  costo               Decimal?       @db.Decimal(14, 2)
+  moneda              Moneda         @default(USD)
+  renovacionAutomatica Boolean       @default(false)
+  periodicidadMeses   Int            @default(12)
+  trasladarACliente   Boolean        @default(true)
+  activa              Boolean        @default(true)
+  createdAt           DateTime       @default(now())
+
+  proyecto  Proyecto              @relation(fields: [proyectoId], references: [id], onDelete: Restrict)
+  historial RenovacionHistorial[]
+  cobros    Cobro[]
+
+  @@index([vencimiento])
+}
+
+model RenovacionHistorial {
+  id                 String   @id @default(cuid())
+  renovacionId       String
+  vencimientoAnterior DateTime @db.Date
+  vencimientoNuevo   DateTime @db.Date
+  cobroId            String?
+  usuarioId          String?
+  createdAt          DateTime @default(now())
+
+  renovacion Renovacion @relation(fields: [renovacionId], references: [id], onDelete: Cascade)
+}
+
+// -----------------------------------------------------------------------------
+//  Monitoreo (RF-MON)
+// -----------------------------------------------------------------------------
+
+model Monitor {
+  id               String        @id @default(cuid())
+  proyectoId       String
+  nombre           String
+  url              String
+  intervaloMinutos Int           @default(5)
+  textoEsperado    String?
+  umbralFallos     Int           @default(3)
+  pausado          Boolean       @default(false)
+  estado           EstadoMonitor @default(SIN_DATOS)
+  fallosConsecutivos Int         @default(0)
+  ultimoChequeo    DateTime?
+  proximoChequeo   DateTime      @default(now())
+  sslVenceAt       DateTime?
+  sslEmisor        String?
+  createdAt        DateTime      @default(now())
+
+  proyecto    Proyecto           @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+  chequeos    ChequeoMonitor[]
+  incidentes  IncidenteMonitor[]
+
+  @@index([pausado, proximoChequeo])
+}
+
+model ChequeoMonitor {
+  id         String        @id @default(cuid())
+  monitorId  String
+  estado     EstadoMonitor
+  httpStatus Int?
+  latenciaMs Int?
+  error      String?
+  createdAt  DateTime      @default(now())
+
+  monitor Monitor @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+
+  @@index([monitorId, createdAt])
+}
+
+model IncidenteMonitor {
+  id          String    @id @default(cuid())
+  monitorId   String
+  inicio      DateTime
+  fin         DateTime?
+  duracionSeg Int?
+  causa       String?
+  notificado  Boolean   @default(false)
+
+  monitor Monitor @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+
+  @@index([monitorId, inicio])
+}
+
+// -----------------------------------------------------------------------------
+//  Checklists (RF-CHK)
+// -----------------------------------------------------------------------------
+
+model PlantillaChecklist {
+  id        String        @id @default(cuid())
+  nombre    String
+  fase      FaseChecklist
+  porDefecto Boolean      @default(false)
+  createdAt DateTime      @default(now())
+
+  items      PlantillaChecklistItem[]
+  checklists Checklist[]
+}
+
+model PlantillaChecklistItem {
+  id          String @id @default(cuid())
+  plantillaId String
+  texto       String
+  orden       Int
+
+  plantilla PlantillaChecklist @relation(fields: [plantillaId], references: [id], onDelete: Cascade)
+}
+
+model Checklist {
+  id          String        @id @default(cuid())
+  proyectoId  String
+  nombre      String
+  fase        FaseChecklist
+  plantillaId String?
+  createdAt   DateTime      @default(now())
+
+  proyecto  Proyecto            @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+  plantilla PlantillaChecklist? @relation(fields: [plantillaId], references: [id], onDelete: SetNull)
+  items     ChecklistItem[]
+
+  @@index([proyectoId])
+}
+
+model ChecklistItem {
+  id             String    @id @default(cuid())
+  checklistId    String
+  texto          String
+  orden          Int
+  completado     Boolean   @default(false)
+  completadoAt   DateTime?
+  completadoPorId String?
+
+  checklist Checklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+}
+
+// -----------------------------------------------------------------------------
+//  Tareas semanales (RF-TAR)
+// -----------------------------------------------------------------------------
+
+model Tarea {
+  id                String    @id @default(cuid())
+  titulo            String
+  proyectoId        String?   // null = "Interno Kodra"
+  responsableId     String
+  fechaDesde        DateTime  @db.Date
+  fechaHasta        DateTime  @db.Date
+  horasDiarias      Decimal   @db.Decimal(4, 2)
+  horaInicio        String?   // HH:mm
+  incluyeFinDeSemana Boolean  @default(false)
+  notas             String?
+  completada        Boolean   @default(false)
+  completadaAt      DateTime?
+  creadoPorId       String?
+  createdAt         DateTime  @default(now())
+
+  proyecto    Proyecto? @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+  responsable User      @relation("TareaResponsable", fields: [responsableId], references: [id], onDelete: Restrict)
+
+  @@index([fechaDesde, fechaHasta])
+  @@index([responsableId])
+}
+
+// -----------------------------------------------------------------------------
+//  Finanzas (RF-FIN). Los pagos de clientes y cobros pendientes NO se copian
+//  aquí: se leen en vivo desde Cobros/Pagos (RF-FIN-03, sin doble carga).
+// -----------------------------------------------------------------------------
+
+model CategoriaFinanciera {
+  id      String  @id @default(cuid())
+  clave   String  @unique // SERVIDORES, IA, DOMINIOS, IMPUESTOS, HONORARIOS, OTROS
+  nombre  String
+  color   String  @default("#94A3B8")
+  sistema Boolean @default(false)
+  activa  Boolean @default(true)
+
+  movimientos  MovimientoFinanciero[]
+  recurrencias RecurrenciaGasto[]
+}
+
+model MovimientoFinanciero {
+  id            String           @id @default(cuid())
+  tipo          TipoMovimiento
+  estado        EstadoMovimiento
+  fecha         DateTime         @db.Date // efectiva (REALIZADO) o prevista (FUTURO)
+  monto         Decimal          @db.Decimal(14, 2)
+  moneda        Moneda
+  cotizacion    Decimal?         @db.Decimal(14, 4) // fijada al realizarse (USD)
+  montoLocal    Decimal?         @db.Decimal(14, 2) // fijado al realizarse
+  descripcion   String
+  categoriaId   String
+  centroCosto   String?
+  proyectoId    String?
+  cuentaId      String           // origen/pagador o receptor (Caja Común o Socio N)
+  medio         MedioPago?
+  notas         String?
+  recurrenciaId String?
+  idExterno     String?          @unique // idempotencia API (RF-API-08)
+  apiKeyId      String?
+  creadoPorId   String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  categoria   CategoriaFinanciera @relation(fields: [categoriaId], references: [id], onDelete: Restrict)
+  proyecto    Proyecto?           @relation(fields: [proyectoId], references: [id], onDelete: Restrict)
+  cuenta      Cuenta              @relation(fields: [cuentaId], references: [id], onDelete: Restrict)
+  recurrencia RecurrenciaGasto?   @relation(fields: [recurrenciaId], references: [id], onDelete: SetNull)
+
+  @@index([fecha])
+  @@index([tipo, estado])
+}
+
+model RecurrenciaGasto {
+  id          String   @id @default(cuid())
+  descripcion String
+  categoriaId String
+  monto       Decimal  @db.Decimal(14, 2)
+  moneda      Moneda
+  cuentaId    String
+  proyectoId  String?
+  diaMes      Int
+  desde       DateTime @db.Date
+  meses       Int
+  creadoPorId String?
+  createdAt   DateTime @default(now())
+
+  categoria   CategoriaFinanciera    @relation(fields: [categoriaId], references: [id], onDelete: Restrict)
+  movimientos MovimientoFinanciero[]
+}
+
+// -----------------------------------------------------------------------------
+//  Portal / SSO / APIs (RF-SSO, RF-API)
+// -----------------------------------------------------------------------------
+
+// jti de pases SSO y tokens de API ya consumidos (uso único)
+model SsoTokenUso {
+  jti        String   @id
+  proyectoId String
+  audiencia  String
+  usadoAt    DateTime @default(now())
+  expiraAt   DateTime
+
+  proyecto Proyecto @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+
+  @@index([expiraAt])
+}
+
+model ApiKeyFinanzas {
+  id           String        @id @default(cuid())
+  nombre       String
+  prefijo      String        @unique // primeros caracteres visibles para identificarla
+  hash         String        @unique // SHA-256 del secreto
+  permiso      PermisoApiKey
+  creadaPorId  String
+  createdAt    DateTime      @default(now())
+  revocadaAt   DateTime?
+  revocadaPorId String?
+  ultimoUso    DateTime?
+}
+
+// -----------------------------------------------------------------------------
+//  Sitio web público y leads (RF-WEB)
+// -----------------------------------------------------------------------------
+
+model MiembroEquipo {
+  id        String  @id @default(cuid())
+  nombre    String
+  rol       String
+  bio       String?
+  fotoId    String?
+  orden     Int     @default(0)
+  publicado Boolean @default(true)
+
+  foto Asset? @relation(fields: [fotoId], references: [id], onDelete: SetNull)
+}
+
+model ServicioWeb {
+  id          String  @id @default(cuid())
+  titulo      String
+  descripcion String
+  icono       String  @default("code")
+  orden       Int     @default(0)
+  publicado   Boolean @default(true)
+}
+
+model Lead {
+  id              String     @id @default(cuid())
+  nombre          String
+  email           String
+  telefono        String?
+  empresa         String?
+  mensaje         String
+  estado          EstadoLead @default(NUEVA)
+  socioAsignadoId String?
+  clienteId       String?
+  ipHash          String?
+  userAgent       String?
+  notas           String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  socioAsignado User?    @relation("LeadSocio", fields: [socioAsignadoId], references: [id], onDelete: SetNull)
+  cliente       Cliente? @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+
+  @@index([estado, createdAt])
+}
+
+// -----------------------------------------------------------------------------
+//  Procesos automáticos y correo (RF-AUT)
+// -----------------------------------------------------------------------------
+
+model JobRun {
+  id      String    @id @default(cuid())
+  nombre  String
+  inicio  DateTime  @default(now())
+  fin     DateTime?
+  ok      Boolean?
+  detalle Json?
+
+  @@index([nombre, inicio])
+}
+
+model EmailLog {
+  id        String   @id @default(cuid())
+  para      String
+  asunto    String
+  tipo      String
+  ok        Boolean
+  error     String?
+  createdAt DateTime @default(now())
+}
